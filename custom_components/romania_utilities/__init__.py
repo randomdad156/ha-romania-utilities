@@ -16,6 +16,10 @@ type UtilitiesConfigEntry = ConfigEntry[UtilitiesCoordinator]
 
 async def async_setup_entry(hass: HomeAssistant, entry: UtilitiesConfigEntry) -> bool:
     coordinator = UtilitiesCoordinator(hass, entry)
+    close = getattr(coordinator.client, "close", None)
+    if close is not None:
+        # Also runs when setup fails, so a fallback session is never left open.
+        entry.async_on_unload(close)
     await coordinator.async_config_entry_first_refresh()
     if coordinator.provider in (PROVIDER_EON, PROVIDER_VODAFONE):
         # Stopped by the coordinator itself after a rejected login; restarted by

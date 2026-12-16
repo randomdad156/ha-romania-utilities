@@ -164,6 +164,8 @@ class RomaniaUtilitiesConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.warning("Vodafone session check failed: %s", err)
             errors["base"] = "cannot_connect"
             return None
+        finally:
+            await client.close()
         self._vodafone = client
         self._available = vodafone_contract_options(roles)
         if self.source == "reauth":

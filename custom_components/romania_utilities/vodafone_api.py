@@ -21,7 +21,14 @@ import time
 import uuid
 from typing import Any
 
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import (
+    ClientConnectorDNSError,
+    ClientError,
+    ClientSession,
+    ClientTimeout,
+    TCPConnector,
+    ThreadedResolver,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +64,35 @@ class VodafoneClient:
         self._refreshed_at = float(tokens.get("refreshed_at") or 0)
         self._lock = asyncio.Lock()
         self._timeout = ClientTimeout(total=30)
+        # Own session with the system resolver, opened only if Home Assistant's
+        # resolver cannot look up Vodafone's host (seen as "answer with no
+        # data" for its Imperva CNAME while the system resolver works).
+        self._own_session: ClientSession | None = None
+
+    async def close(self) -> None:
+        if self._own_session is not None:
+            await self._own_session.close()
+            self._own_session = None
+
+    async def _send(self, method: str, url: str, **kwargs: Any) -> tuple[int, Any]:
+        """One HTTP call: (status, JSON body or None). Retries a failed DNS lookup
+        once through the system resolver and keeps using it afterwards."""
+        for attempt in (1, 2):
+            session = self._own_session or self._session
+            try:
+                async with session.request(method, url, timeout=self._timeout, **kwargs) as resp:
+                    data = None
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                    return resp.status, data
+            except ClientConnectorDNSError:
+                if attempt == 2 or self._own_session is not None:
+                    raise
+                _LOGGER.info("DNS lookup for Vodafone failed; switching to the system resolver")
+                self._own_session = ClientSession(
+                    connector=TCPConnector(resolver=ThreadedResolver())
+                )
+        raise VodafoneError(f"Could not reach {url}")
 
     @property
     def tokens(self) -> dict[str, Any]:
@@ -93,19 +129,18 @@ class VodafoneClient:
         if not self._refresh:
             raise VodafoneAuthError("No saved Vodafone session")
         try:
-            async with self._session.post(
+            status, data = await self._send(
+                "POST",
                 URL_REFRESH,
                 json={"accessToken": self._access or "", "refreshToken": self._refresh},
                 headers={**self._headers(auth=False), "Content-Type": "application/json"},
-                timeout=self._timeout,
-            ) as resp:
-                if resp.status in (400, 401, 403):
-                    raise VodafoneAuthError(f"Session renewal rejected (HTTP {resp.status})")
-                if resp.status != 200:
-                    raise VodafoneError(f"Session renewal failed (HTTP {resp.status})")
-                data = await resp.json(content_type=None)
+            )
         except (TimeoutError, ClientError, ValueError) as err:
             raise VodafoneError(f"Network error renewing the session: {err}") from err
+        if status in (400, 401, 403):
+            raise VodafoneAuthError(f"Session renewal rejected (HTTP {status})")
+        if status != 200:
+            raise VodafoneError(f"Session renewal failed (HTTP {status})")
         access = data.get("accessToken") if isinstance(data, dict) else None
         refresh = data.get("refreshToken") if isinstance(data, dict) else None
         if not access:
@@ -142,24 +177,24 @@ class VodafoneClient:
             if body is not None:
                 headers["Content-Type"] = "application/json"
             try:
-                async with self._session.request(
-                    method, url, params=params, json=body, headers=headers, timeout=self._timeout
-                ) as resp:
-                    if resp.status in (401, 403) and attempt == 1 and token is None:
-                        await self.refresh()
-                        continue
-                    if resp.status in (401, 403) and token is not None:
-                        # A customer-code token, not the saved session: retry next update.
-                        raise VodafoneError(f"Customer-code token refused for {url}")
-                    if resp.status in (401, 403):
-                        raise VodafoneAuthError(f"Access denied for {url}")
-                    if resp.status in (204, 404):
-                        return None
-                    if resp.status != 200:
-                        raise VodafoneError(f"HTTP {resp.status} for {url}")
-                    return await resp.json(content_type=None)
+                status, data = await self._send(
+                    method, url, params=params, json=body, headers=headers
+                )
             except (TimeoutError, ClientError, ValueError) as err:
                 raise VodafoneError(f"Error calling {url}: {err}") from err
+            if status in (401, 403) and attempt == 1 and token is None:
+                await self.refresh()
+                continue
+            if status in (401, 403) and token is not None:
+                # A customer-code token, not the saved session: retry next update.
+                raise VodafoneError(f"Customer-code token refused for {url}")
+            if status in (401, 403):
+                raise VodafoneAuthError(f"Access denied for {url}")
+            if status in (204, 404):
+                return None
+            if status != 200:
+                raise VodafoneError(f"HTTP {status} for {url}")
+            return data
         return None
 
     async def get_roles(self) -> list[dict]:
