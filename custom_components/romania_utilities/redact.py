@@ -10,6 +10,7 @@ TO_REDACT = {
     "password",
     "username",
     "tokens",
+    "known_amounts",
     "access_token",
     "refresh_token",
     "accessToken",

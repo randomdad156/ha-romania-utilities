@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CONTRACTS,
+    CONF_KNOWN_AMOUNTS,
     CONF_MFA_REQUIRED,
     CONF_PROVIDER,
     CONF_TOKENS,
@@ -245,10 +246,21 @@ class UtilitiesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client: VodafoneClient = self.client  # type: ignore[assignment]
         data: dict[str, Any] = {}
         roles = await client.get_roles()
+        stored = self.config_entry.data.get(CONF_KNOWN_AMOUNTS) or {}
+        known: dict[str, dict[str, float]] = {k: dict(v) for k, v in stored.items()}
         for contract in self.contracts:
             raw = await client.fetch_ban(contract, roles)
             self.raw[contract["id"]] = raw
-            data[contract["id"]] = parse_vodafone_bills(raw, today)
+            values = parse_vodafone_bills(raw, today, known.get(contract["id"]))
+            data[contract["id"]] = values
+            number, amount = values.get("last_invoice_number"), values.get("last_invoice_amount")
+            if number and amount is not None:
+                # Keep only the latest bill: older ones carry their own amount.
+                known[contract["id"]] = {number: amount}
+        if known != stored:
+            self.hass.config_entries.async_update_entry(
+                self.config_entry, data={**self.config_entry.data, CONF_KNOWN_AMOUNTS: known}
+            )
         self._persist_tokens(client.tokens)
         return data
 

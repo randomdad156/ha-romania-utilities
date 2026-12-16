@@ -582,3 +582,47 @@ def test_casomes_all_paid_and_submitted():
     # A reading row of another contract account is ignored.
     raw["readings"][0]["Cont contract"] = "230000000009"
     assert p.parse_casomes(raw, {"id": "230000000001"}, date(2026, 12, 16))["reading_window_start"] is None
+
+
+def _vf_new_bill(balance):
+    """A bill Vodafone has just issued: no amount, left-to-pay or status yet."""
+    return {"id": "x9", "billNo": "838000000001", "billDate": "2026-12-14T08:00:00.000+00:00",
+            "paymentDueDate": "2026-12-28T08:00:00.000+00:00", "amountDue": None,
+            "leftToPay": None, "paymentStatus": None,
+            "financialAccount": {"accountBalance": [{"amount": {"value": balance, "unit": "lei"}}]}}
+
+
+def test_vodafone_new_bill_without_amount_uses_balance():
+    # Older bills still report a stale left-to-pay; the balance decides.
+    raw = {"bills": [_vf_new_bill(29.37)] + [
+        _vf_bill(f"2026-{m:02d}-14T07:00:00.000+00:00", f"2026-{m:02d}-28T07:00:00.000+00:00",
+                 29.0, 29.0, 29.37) for m in (7, 8, 9, 10, 11)]}
+    out = p.parse_vodafone_bills(raw, date(2026, 12, 16))
+    assert out["last_invoice_amount"] == 29.37
+    assert out["balance"] == 29.37
+    assert out["unpaid_invoices"] == 1
+    assert out["last_invoice_paid"] is False
+    assert out["next_due_date"] == date(2026, 12, 28)
+    assert out["days_until_due"] == 12
+
+
+def test_vodafone_new_bill_paid_keeps_remembered_amount():
+    raw = {"bills": [_vf_new_bill(0),
+                     _vf_bill("2026-11-14T08:00:00.000+00:00", "2026-11-28T08:00:00.000+00:00", 29.38, 0)]}
+    out = p.parse_vodafone_bills(raw, date(2026, 12, 16), {"838000000001": 29.37})
+    assert out["last_invoice_amount"] == 29.37
+    assert out["balance"] == 0 and out["unpaid_invoices"] == 0
+    assert out["last_invoice_paid"] is True
+    assert out["next_due_date"] is None
+    # Nothing remembered (e.g. paid before the first update): amount unknown, still paid.
+    out = p.parse_vodafone_bills(raw, date(2026, 12, 16), {"other": 1.0})
+    assert out["last_invoice_amount"] is None and out["last_invoice_paid"] is True
+
+
+def test_vodafone_credit_bill_is_not_unpaid():
+    raw = {"bills": [
+        _vf_bill("2026-09-14T07:00:00.000+00:00", "2026-09-28T07:00:00.000+00:00", 160.1, 0, 0),
+        _vf_bill("2026-08-14T07:00:00.000+00:00", "2026-08-28T07:00:00.000+00:00", -40.97, -40.97, 0),
+    ]}
+    out = p.parse_vodafone_bills(raw, date(2026, 12, 16))
+    assert out["unpaid_invoices"] == 0 and out["next_due_date"] is None

@@ -937,11 +937,21 @@ def _vf_amount(node: Any) -> float | None:
     return _money(node)
 
 
-def parse_vodafone_bills(raw: dict[str, Any], today: date) -> dict[str, Any]:
+def parse_vodafone_bills(
+    raw: dict[str, Any], today: date, known_amounts: dict[str, float] | None = None
+) -> dict[str, Any]:
     """Normalise the customerBill list (newest six bills) of one customer code.
 
-    ``paymentStatus`` is not reliable (paid bills read PARTIALLY_PAID), so what
-    is still owed comes from ``leftToPay`` and the account balance.
+    Vodafone's per-bill fields are unreliable: ``paymentStatus`` reads
+    PARTIALLY_PAID for paid bills, ``leftToPay`` can lag behind payments, and a
+    freshly issued bill comes for a few days with no ``amountDue`` /
+    ``leftToPay`` at all. The account balance (``financialAccount``) is what
+    the website itself shows as "to pay", so it decides what is owed:
+
+    * the newest bills whose amounts add up to the balance are the unpaid ones;
+    * a new bill without an amount yet is taken to be the balance (the amount
+      owed right after it is issued), or the amount remembered for the same bill
+      number in ``known_amounts`` once it has been paid.
     """
     out = empty_contract()
     bills = as_list(raw.get("bills"), "content", "data")
@@ -949,12 +959,10 @@ def parse_vodafone_bills(raw: dict[str, Any], today: date) -> dict[str, Any]:
         return out
     bills = sorted(bills, key=lambda b: vodafone_date(b.get("billDate")) or date.min, reverse=True)
     newest = bills[0]
-
-    out["last_invoice_amount"] = _vf_amount(newest.get("amountDue"))
-    out["last_invoice_issue_date"] = vodafone_date(newest.get("billDate"))
-    out["last_invoice_due_date"] = vodafone_date(newest.get("paymentDueDate"))
     number = newest.get("billNo") or newest.get("id")
     out["last_invoice_number"] = str(number) if number else None
+    out["last_invoice_issue_date"] = vodafone_date(newest.get("billDate"))
+    out["last_invoice_due_date"] = vodafone_date(newest.get("paymentDueDate"))
 
     account = newest.get("financialAccount") if isinstance(newest.get("financialAccount"), dict) else {}
     balances = account.get("accountBalance") if isinstance(account.get("accountBalance"), list) else []
@@ -968,19 +976,40 @@ def parse_vodafone_bills(raw: dict[str, Any], today: date) -> dict[str, Any]:
     def left(bill: dict) -> float | None:
         return _vf_amount(bill.get("leftToPay"))
 
-    unpaid = [b for b in bills if (left(b) or 0) > 0.009]
+    def amount(bill: dict) -> float | None:
+        return _vf_amount(bill.get("amountDue"))
+
+    newest_amount = amount(newest)
+    if newest_amount is None:
+        remembered = (known_amounts or {}).get(out["last_invoice_number"] or "")
+        if remembered is not None:
+            newest_amount = remembered
+        elif balance is not None and balance > 0.009:
+            newest_amount = balance
+    out["last_invoice_amount"] = newest_amount
+
     if balance is None and any(left(b) is not None for b in bills):
-        balance = round(sum(left(b) or 0 for b in bills), 2)
+        balance = round(sum(max(left(b) or 0, 0) for b in bills), 2)
     out["balance"] = balance
+
+    unpaid: list[dict] = []
+    if balance is not None:
+        # Newest bills first until their amounts cover what is owed.
+        remaining = balance
+        for i, bill in enumerate(bills):
+            if remaining <= 0.009:
+                break
+            value = newest_amount if i == 0 else amount(bill)
+            if value is None or value <= 0:
+                continue
+            unpaid.append(bill)
+            remaining -= value
+    else:
+        unpaid = [b for b in bills if (left(b) or 0) > 0.009]
     out["unpaid_invoices"] = len(unpaid)
+    out["last_invoice_paid"] = not any(b is newest for b in unpaid)
 
-    newest_left = left(newest)
-    if newest_left is not None:
-        out["last_invoice_paid"] = newest_left <= 0.009
-    elif balance is not None:
-        out["last_invoice_paid"] = balance <= 0.009
-
-    if unpaid or (balance or 0) > 0.009:
+    if unpaid:
         dues = [d for d in (vodafone_date(b.get("paymentDueDate")) for b in unpaid) if d]
         out["next_due_date"] = min(dues) if dues else out["last_invoice_due_date"]
     out["days_until_due"] = days_between(today, out["next_due_date"])

@@ -13,6 +13,9 @@ CONF_TOKENS: Final = "tokens"
 CONF_MFA_REQUIRED: Final = "mfa_required"
 CONF_MFA_CODE: Final = "code"
 CONF_SESSION: Final = "session"
+# Vodafone: {contract id: {bill number: amount}} for bills whose amount Vodafone
+# has not filled in yet (seen while unpaid as the account balance).
+CONF_KNOWN_AMOUNTS: Final = "known_amounts"
 
 PROVIDER_EON: Final = "eon"
 PROVIDER_HIDRO: Final = "hidroelectrica"
