@@ -27,17 +27,20 @@ from .const import (
     CONF_TOKENS,
     DOMAIN,
     EVENT_AUTH_FAILED,
+    PROVIDER_CASOMES,
     PROVIDER_EBLOC,
     PROVIDER_EON,
     PROVIDER_ORANGE,
     PROVIDER_VODAFONE,
     UPDATE_INTERVAL,
 )
+from .casomes_api import CasomesAuthError, CasomesClient, CasomesError
 from .ebloc_api import EblocAuthError, EblocClient, EblocError
 from .eon_api import REFRESH_MARGIN, EonAuthError, EonClient, EonError
 from .hidro_api import HidroAuthError, HidroClient, HidroError
 from .orange_api import OrangeAuthError, OrangeClient, OrangeError
 from .parsers import (
+    parse_casomes,
     parse_ebloc_apartment,
     parse_eon_contract,
     parse_hidro_account,
@@ -70,7 +73,7 @@ class UtilitiesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.provider == PROVIDER_EON:
             # Own cookie jar: renewing the session needs E·ON's cookies, which are
             # saved with the tokens so a restart can still renew it.
-            self.client: EonClient | HidroClient | EblocClient | OrangeClient | VodafoneClient = EonClient(
+            self.client: EonClient | HidroClient | EblocClient | OrangeClient | VodafoneClient | CasomesClient = EonClient(
                 async_create_clientsession(hass, cookie_jar=CookieJar()),
                 entry.data[CONF_USERNAME],
                 entry.data[CONF_PASSWORD],
@@ -79,6 +82,13 @@ class UtilitiesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif self.provider == PROVIDER_EBLOC:
             # e-bloc keeps a PHP session cookie, so it needs a private cookie jar.
             self.client = EblocClient(
+                async_create_clientsession(hass, cookie_jar=CookieJar()),
+                entry.data[CONF_USERNAME],
+                entry.data[CONF_PASSWORD],
+            )
+        elif self.provider == PROVIDER_CASOMES:
+            # MyCAS keeps a Laravel session cookie, so it needs a private cookie jar.
+            self.client = CasomesClient(
                 async_create_clientsession(hass, cookie_jar=CookieJar()),
                 entry.data[CONF_USERNAME],
                 entry.data[CONF_PASSWORD],
@@ -168,14 +178,19 @@ class UtilitiesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 data = await self._update_orange(today)
             elif self.provider == PROVIDER_VODAFONE:
                 data = await self._update_vodafone(today)
+            elif self.provider == PROVIDER_CASOMES:
+                data = await self._update_casomes(today)
             else:
                 data = await self._update_hidro(today)
         except (
-            EonAuthError, HidroAuthError, EblocAuthError, OrangeAuthError, VodafoneAuthError
+            EonAuthError, HidroAuthError, EblocAuthError, OrangeAuthError, VodafoneAuthError,
+            CasomesAuthError,
         ) as err:
             self._auth_failure(err)
             raise ConfigEntryAuthFailed(str(err)) from err
-        except (EonError, HidroError, EblocError, OrangeError, VodafoneError) as err:
+        except (
+            EonError, HidroError, EblocError, OrangeError, VodafoneError, CasomesError
+        ) as err:
             raise UpdateFailed(str(err)) from err
         return data
 
@@ -215,6 +230,15 @@ class UtilitiesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raw = await client.fetch_subscriber(contract)
             self.raw[contract["id"]] = raw
             data[contract["id"]] = parse_orange_subscriber(raw, contract["id"], today)
+        return data
+
+    async def _update_casomes(self, today: Any) -> dict[str, Any]:
+        client: CasomesClient = self.client  # type: ignore[assignment]
+        raw = await client.fetch_account()  # one login = one set of pages
+        data: dict[str, Any] = {}
+        for contract in self.contracts:
+            self.raw[contract["id"]] = raw
+            data[contract["id"]] = parse_casomes(raw, contract, today)
         return data
 
     async def _update_vodafone(self, today: Any) -> dict[str, Any]:

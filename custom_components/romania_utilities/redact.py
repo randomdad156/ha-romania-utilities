@@ -112,6 +112,17 @@ TO_REDACT = {
     "billDocument",
     "vfSsoEmail",
     "preferred_username",
+    # CAS Someș (MyCAS tables are keyed by their column headers)
+    "Cont contract",
+    "Cod partener",
+    "Nume",
+    "Adresa",
+    "Locatie",
+    "Nr. factura",
+    "accounts",
+    "vkont",
+    "gpart",
+    "loc_id",
     # e-bloc apartment and meter identifiers
     "ap",
     "id_contor",

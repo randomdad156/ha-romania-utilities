@@ -1,6 +1,6 @@
 {
   "domain": "romania_utilities",
-  "name": "Romania Utilities (E·ON, Hidroelectrica, e-bloc, Orange, Vodafone)",
+  "name": "Romania Utilities (E·ON, Hidroelectrica, e-bloc, Orange, Vodafone, CAS Someș)",
   "categories": [
     "local_services",
     "energy.meters_monitoring"
@@ -18,5 +18,5 @@
     "custom_components.romania_utilities"
   ],
   "requirements": [],
-  "version": "0.4.1"
+  "version": "0.5.0"
 }

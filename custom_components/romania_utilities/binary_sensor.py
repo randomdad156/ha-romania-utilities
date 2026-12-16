@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import UtilitiesConfigEntry
-from .const import BILLING_ONLY_PROVIDERS, PROVIDER_EBLOC
+from .const import BILLING_ONLY_PROVIDERS, PROVIDER_CASOMES, PROVIDER_EBLOC
 from .entity import UtilitiesEntity
 
 
@@ -20,13 +20,13 @@ async def async_setup_entry(
         if coordinator.provider not in BILLING_ONLY_PROVIDERS:
             entities.append(ReadingWindowOpen(coordinator, contract, "reading_window_open"))
         entities.append(InvoiceOverdue(coordinator, contract, "invoice_overdue"))
-        if coordinator.provider == PROVIDER_EBLOC:
+        if coordinator.provider in (PROVIDER_EBLOC, PROVIDER_CASOMES):
             entities.append(IndexSubmitted(coordinator, contract, "index_submitted"))
     async_add_entities(entities)
 
 
 class IndexSubmitted(UtilitiesEntity, BinarySensorEntity):
-    """e-bloc: the water index for the current month has been submitted."""
+    """e-bloc / CAS Someș: the water index for the current period has been submitted."""
 
     @property
     def is_on(self) -> bool | None:

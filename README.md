@@ -5,7 +5,8 @@
 Bills, consumption and meter-reading data from **E·ON România** (gas and
 electricity, Myline), **Hidroelectrica** (electricity, iHidro), **Orange
 România** (mobile, internet and TV invoices, My Orange), **Vodafone România**
-(mobile, internet and TV invoices, My Vodafone) and **e-bloc.ro**
+(mobile, internet and TV invoices, My Vodafone), **CAS Someș** (Cluj water
+invoices, MyCAS) and **e-bloc.ro**
 (owners' association maintenance fees and water meters), as Home Assistant
 sensors.
 
@@ -75,6 +76,12 @@ sensors only: balance due, last invoice amount / issue date / due date, next
 due date, days until due, unpaid invoices and "invoice overdue". Prepaid cards
 have no invoices and are not listed.
 
+**CAS Someș** (Compania de Apă Someș, Cluj) gets the billing sensors plus the
+self-reading window (start, end, open) and "water index submitted". MyCAS lists
+the invoices of a login without saying which location they belong to, so a
+login with several locations is added as one "all locations" contract. The
+integration only reads; it never submits a reading.
+
 **Vodafone** customer codes get the same billing sensors. What is owed comes
 from each bill's "left to pay" and the account balance; Vodafone's own payment
 status is not used because it shows paid bills as partially paid.
@@ -101,6 +108,9 @@ login, just before Home Assistant starts the re-authentication flow. Data:
 * **Orange** – the My Orange mobile app API (OAuth login with refresh token,
   subscriptions, invoice info and invoice history). The web site's login is
   not used.
+* **CAS Someș** – the MyCAS web account (`mycas.casomes.ro`): its login
+  form (no captcha) and the HTML tables of the invoices, locations and
+  self-reading pages.
 * **Vodafone** – the My Vodafone web API (`authprime.vodafone.ro`): session
   renewal, customer codes and the last six bills. The login itself (SMS code,
   bot protection, reCAPTCHA) stays in your browser; Home Assistant only uses

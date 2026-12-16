@@ -501,3 +501,84 @@ def test_vodafone_bills_unpaid():
 def test_vodafone_bills_empty():
     out = p.parse_vodafone_bills({"bills": None}, TODAY)
     assert out["balance"] is None and out["last_invoice_amount"] is None
+
+
+# ── CAS Someș (MyCAS HTML tables) ──
+
+_CAS_INVOICES = """
+<table class="table"><thead><tr><th>Factura</th><th>Nr. factura</th><th>Data emitere</th>
+<th>Data scadenta</th><th>Valoare factura</th><th>Incasat</th><th>Stare</th><th></th></tr></thead>
+<tbody>
+<tr><td><a href="#">pdf</a></td><td>CPO0000003</td><td>14/12/2026</td><td>29/12/2026</td>
+<td>121.7 lei</td><td>0.00 lei</td><td>Neincasat</td><td><input type="checkbox"> Selecteaza</td></tr>
+<tr><td></td><td>CPO0000002</td><td>16/11/2026</td><td>01/12/2026</td>
+<td>89.31 lei</td><td>89.31 lei</td><td>Incasat</td><td></td></tr>
+<tr><td></td><td>CPO0000001</td><td>12/10/2026</td><td>27/10/2026</td>
+<td>1.129,56 lei</td><td>1.129,56 lei</td><td>Incasat</td><td></td></tr>
+</tbody></table>
+<table><tr><th>Cont contract</th><th>Nume</th></tr><tr><td>230000000001</td><td>X</td></tr></table>
+"""
+
+_CAS_READINGS = """
+<table><thead><tr><th>Cont contract</th><th>Locatie</th><th>Index autocitit</th>
+<th>Interval citire</th></tr></thead><tbody>
+<tr><td>230000000001</td><td>5000000001 SOMEONE, CLUJ</td><td>-</td>
+<td>27.12.2026 =&gt; 06.01.2027 <a href="#">Trimite citire</a></td></tr>
+</tbody></table>
+"""
+
+
+def _cas_raw():
+    tables = p.html_tables(_CAS_INVOICES)
+    return {"invoices": tables[0]["rows"], "readings": p.html_tables(_CAS_READINGS)[0]["rows"]}
+
+
+def test_html_tables():
+    tables = p.html_tables(_CAS_INVOICES)
+    assert len(tables) == 2
+    assert tables[0]["headers"][1] == "Nr. factura"
+    assert tables[0]["rows"][0]["Valoare factura"] == "121.7 lei"
+    assert tables[0]["rows"][0]["Stare"] == "Neincasat"
+    assert tables[1]["rows"] == [{"Cont contract": "230000000001", "Nume": "X"}]
+    assert p.html_tables("") == []
+
+
+def test_casomes_contract_options():
+    one = p.casomes_contract_options([{"Cont contract": "230000000001", "Cod partener": "5"}])
+    assert list(one) == ["230000000001"] and one["230000000001"]["name"] == "CAS Someș water"
+    two = p.casomes_contract_options([{"Cont contract": "230000000001"}, {"Cont contract": "230000000002"}])
+    assert list(two) == ["all"] and two["all"]["accounts"] == ["230000000001", "230000000002"]
+    assert p.casomes_contract_options([{"Cont contract": "-"}]) == {}
+
+
+def test_casomes_unpaid_and_window():
+    contract = {"id": "230000000001"}
+    out = p.parse_casomes(_cas_raw(), contract, date(2026, 12, 16))
+    assert out["last_invoice_number"] == "CPO0000003"
+    assert out["last_invoice_amount"] == 121.7
+    assert out["last_invoice_issue_date"] == date(2026, 12, 14)
+    assert out["last_invoice_due_date"] == date(2026, 12, 29)
+    assert out["last_invoice_paid"] is False
+    assert out["unpaid_invoices"] == 1
+    assert out["balance"] == 121.7
+    assert out["next_due_date"] == date(2026, 12, 29)
+    assert out["days_until_due"] == 13
+    assert out["reading_window_start"] == date(2026, 12, 27)
+    assert out["reading_window_end"] == date(2027, 1, 6)
+    assert out["reading_window_open"] is False
+    assert out["index_submitted"] is False
+    assert p.parse_casomes(_cas_raw(), contract, date(2026, 12, 28))["reading_window_open"] is True
+
+
+def test_casomes_all_paid_and_submitted():
+    raw = _cas_raw()
+    raw["invoices"] = raw["invoices"][1:]
+    raw["readings"][0]["Index autocitit"] = "1234"
+    out = p.parse_casomes(raw, {"id": "230000000001"}, date(2026, 12, 16))
+    assert out["balance"] == 0 and out["unpaid_invoices"] == 0
+    assert out["last_invoice_paid"] is True
+    assert out["next_due_date"] is None and out["days_until_due"] is None
+    assert out["index_submitted"] is True
+    # A reading row of another contract account is ignored.
+    raw["readings"][0]["Cont contract"] = "230000000009"
+    assert p.parse_casomes(raw, {"id": "230000000001"}, date(2026, 12, 16))["reading_window_start"] is None

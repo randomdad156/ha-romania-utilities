@@ -20,6 +20,7 @@ from . import UtilitiesConfigEntry
 from .const import (
     BILLING_ONLY_PROVIDERS,
     CURRENCY,
+    PROVIDER_CASOMES,
     PROVIDER_EBLOC,
     PROVIDER_EON,
     PROVIDER_HIDRO,
@@ -160,6 +161,12 @@ BILL_KEYS = frozenset(
      "next_due_date", "days_until_due", "unpaid_invoices"}
 )
 
+# Providers that get only some of the sensors (the rest would always be unknown).
+LIMITED_KEYS: dict[str, frozenset[str]] = {
+    # Water: bills and the self-reading window; the portal has no index history.
+    PROVIDER_CASOMES: BILL_KEYS | {"reading_window_start", "reading_window_end"},
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: UtilitiesConfigEntry, async_add_entities: AddEntitiesCallback
@@ -175,6 +182,9 @@ async def async_setup_entry(
             if coordinator.provider in description.skip_providers:
                 continue
             if coordinator.provider in BILLING_ONLY_PROVIDERS and description.key not in BILL_KEYS:
+                continue
+            limited = LIMITED_KEYS.get(coordinator.provider)
+            if limited is not None and description.key not in limited:
                 continue
             if description.only_if_present and (
                 values.get(description.value_key) is None

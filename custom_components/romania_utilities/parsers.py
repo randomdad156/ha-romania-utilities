@@ -31,8 +31,10 @@ Normalised contract dict (all keys always present):
 from __future__ import annotations
 
 import json
+import re
 from calendar import monthrange
 from datetime import UTC, date, datetime
+from html.parser import HTMLParser
 from typing import Any
 
 NORMALISED_KEYS = (
@@ -982,4 +984,179 @@ def parse_vodafone_bills(raw: dict[str, Any], today: date) -> dict[str, Any]:
         dues = [d for d in (vodafone_date(b.get("paymentDueDate")) for b in unpaid) if d]
         out["next_due_date"] = min(dues) if dues else out["last_invoice_due_date"]
     out["days_until_due"] = days_between(today, out["next_due_date"])
+    return out
+
+
+# ── HTML tables (server-rendered portals) ────────────────────────────────────
+
+
+class _TableParser(HTMLParser):
+    """Collect every <table> as headers + rows of cell text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tables: list[dict[str, Any]] = []
+        self._stack: list[dict[str, Any]] = []
+        self._cell: list[str] | None = None
+        self._row: list[str] | None = None
+        self._is_header = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "table":
+            self._stack.append({"headers": [], "rows": []})
+        elif not self._stack:
+            return
+        elif tag == "tr":
+            self._row = []
+        elif tag in ("td", "th"):
+            self._cell = []
+            self._is_header = tag == "th"
+        elif tag == "br" and self._cell is not None:
+            self._cell.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._stack:
+            return
+        if tag in ("td", "th") and self._cell is not None:
+            text = " ".join("".join(self._cell).split())
+            if self._is_header:
+                self._stack[-1]["headers"].append(text)
+            elif self._row is not None:
+                self._row.append(text)
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            if self._row:
+                self._stack[-1]["rows"].append(self._row)
+            self._row = None
+        elif tag == "table":
+            self.tables.append(self._stack.pop())
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def html_tables(html: str) -> list[dict[str, Any]]:
+    """Tables of an HTML page: {"headers": [...], "rows": [{header: text}, ...]}."""
+    parser = _TableParser()
+    parser.feed(html or "")
+    parser.close()
+    out = []
+    for table in parser.tables:
+        headers = table["headers"]
+        rows = []
+        for cells in table["rows"]:
+            if not headers:
+                rows.append({str(i): c for i, c in enumerate(cells)})
+                continue
+            row = {}
+            for i, cell in enumerate(cells):
+                key = headers[i] if i < len(headers) and headers[i] else f"col{i}"
+                row[key] = cell
+            rows.append(row)
+        out.append({"headers": headers, "rows": rows})
+    return out
+
+
+# ── CAS Someș (MyCAS web account, Cluj water) ────────────────────────────────
+
+CASOMES_ALL = "all"
+
+
+def casomes_contract_options(locations: list[dict]) -> dict[str, dict[str, Any]]:
+    """Selectable CAS Someș contracts.
+
+    The invoices page lists every invoice of the login without saying which
+    location it belongs to, so a login with several locations becomes a single
+    "all locations" contract; with one location the contract account is used.
+    """
+    accounts = []
+    for row in locations:
+        code = str(row.get("Cont contract") or "").strip()
+        if code.isdigit() and code not in accounts:
+            accounts.append(code)
+    if not accounts:
+        return {}
+    if len(accounts) == 1:
+        code = accounts[0]
+        return {code: {"id": code, "product": "Water", "name": "CAS Someș water",
+                       "label": f"Water ({code})"}}
+    return {CASOMES_ALL: {"id": CASOMES_ALL, "accounts": accounts, "product": "Water",
+                          "name": "CAS Someș water",
+                          "label": f"Water, all {len(accounts)} locations"}}
+
+
+_RE_DMY = re.compile(r"(\d{2})[./](\d{2})[./](\d{4})")
+
+
+def _casomes_window(text: Any) -> tuple[date | None, date | None]:
+    found = _RE_DMY.findall(str(text or ""))
+    dates = []
+    for d, m, y in found[:2]:
+        try:
+            dates.append(date(int(y), int(m), int(d)))
+        except ValueError:
+            dates.append(None)
+    return (dates[0] if dates else None, dates[1] if len(dates) > 1 else None)
+
+
+def parse_casomes(raw: dict[str, Any], contract: dict[str, Any], today: date) -> dict[str, Any]:
+    """Normalise the MyCAS invoices and self-reading tables for one contract."""
+    out = empty_contract()
+    invoices = []
+    for row in raw.get("invoices") or []:
+        if not isinstance(row, dict):
+            continue
+        amount = _money(row.get("Valoare factura"))
+        paid = _money(row.get("Incasat"))
+        status = str(row.get("Stare") or "").strip().lower()
+        left = None
+        if amount is not None:
+            left = round(max(amount - (paid or 0), 0), 2)
+        if status.startswith("incasat") and not status.startswith("incasat partial"):
+            left = 0.0 if left is None else left
+        invoices.append({
+            "number": str(row.get("Nr. factura") or "") or None,
+            "issue": to_date(row.get("Data emitere")),
+            "due": to_date(row.get("Data scadenta")),
+            "amount": amount,
+            "left": left,
+            "unpaid": (left or 0) > 0.009 or status.startswith(("neincasat", "partial")),
+        })
+    if invoices:
+        invoices.sort(key=lambda i: i["issue"] or date.min, reverse=True)
+        newest = invoices[0]
+        out["last_invoice_number"] = newest["number"]
+        out["last_invoice_amount"] = newest["amount"]
+        out["last_invoice_issue_date"] = newest["issue"]
+        out["last_invoice_due_date"] = newest["due"]
+        out["last_invoice_paid"] = not newest["unpaid"]
+        unpaid = [i for i in invoices if i["unpaid"]]
+        out["unpaid_invoices"] = len(unpaid)
+        out["balance"] = round(sum(i["left"] or 0 for i in unpaid), 2)
+        dues = [i["due"] for i in unpaid if i["due"]]
+        out["next_due_date"] = min(dues) if dues else None
+        out["days_until_due"] = days_between(today, out["next_due_date"])
+
+    accounts = contract.get("accounts") or [str(contract.get("id"))]
+    windows = []
+    submitted = []
+    for row in raw.get("readings") or []:
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get("Cont contract") or "").strip()
+        if contract.get("id") != CASOMES_ALL and code and code not in accounts:
+            continue
+        start, end = _casomes_window(row.get("Interval citire"))
+        if start or end:
+            windows.append((start, end))
+        index = to_float(row.get("Index autocitit"))
+        submitted.append(index is not None)
+    if windows:
+        start, end = min(windows, key=lambda w: w[0] or date.max)
+        out["reading_window_start"], out["reading_window_end"] = start, end
+        if start and end:
+            out["reading_window_open"] = start <= today <= end
+    if submitted:
+        out["index_submitted"] = all(submitted)
     return out

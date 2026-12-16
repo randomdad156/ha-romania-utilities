@@ -7,6 +7,7 @@
           "eon": "E·ON România (Myline)",
           "hidroelectrica": "Hidroelectrica (iHidro)",
           "ebloc": "e-bloc.ro (maintenance fees)",
+          "casomes": "CAS Someș (MyCAS, Cluj water)",
           "orange": "Orange România (My Orange)",
           "vodafone": "Vodafone România (My Vodafone)"
         }
@@ -76,6 +77,14 @@
         "description": "Vodafone ended the saved session for {username}. Log in at {url}, run this line in the browser console (F12 → Console) and paste the result:\n\n`{snippet}`",
         "data": {
           "session": "Session"
+        }
+      },
+      "casomes": {
+        "title": "MyCAS login",
+        "description": "Use the same e-mail and password as on mycas.casomes.ro.",
+        "data": {
+          "username": "E-mail",
+          "password": "Password"
         }
       }
     },

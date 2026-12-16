@@ -75,3 +75,11 @@ def test_vodafone_identifiers_are_redacted() -> None:
     dump = json.dumps(_redact(raw))
     for secret in ("VDF1", "999", "750000000"):
         assert secret not in dump, secret
+
+
+def test_casomes_identifiers_are_redacted() -> None:
+    row = {"Cont contract": "230000000001", "Cod partener": "5000000001", "Nume": "SOMEONE",
+           "Adresa": "CLUJ", "Locatie": "5000000001 SOMEONE", "Nr. factura": "CPO1"}
+    dump = json.dumps(_redact({"invoices": [row], "readings": [row]}))
+    for secret in ("230000000001", "5000000001", "SOMEONE", "CPO1"):
+        assert secret not in dump, secret

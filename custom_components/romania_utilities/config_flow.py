@@ -34,6 +34,7 @@ from .const import (
     CONF_SESSION,
     CONF_TOKENS,
     DOMAIN,
+    PROVIDER_CASOMES,
     PROVIDER_EBLOC,
     PROVIDER_EON,
     PROVIDER_HIDRO,
@@ -41,11 +42,13 @@ from .const import (
     PROVIDER_ORANGE,
     PROVIDER_VODAFONE,
 )
+from .casomes_api import CasomesAuthError, CasomesClient, CasomesError
 from .ebloc_api import EblocAuthError, EblocClient, EblocError
 from .eon_api import EonAuthError, EonClient, EonError, EonMfaRequired
 from .hidro_api import HidroAuthError, HidroClient, HidroError
 from .orange_api import OrangeAuthError, OrangeClient, OrangeError
 from .parsers import (
+    casomes_contract_options,
     ebloc_contract_options,
     eon_contract_options,
     hidro_contract_options,
@@ -91,7 +94,8 @@ class RomaniaUtilitiesConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="user", menu_options=[
-                PROVIDER_EON, PROVIDER_HIDRO, PROVIDER_EBLOC, PROVIDER_ORANGE, PROVIDER_VODAFONE
+                PROVIDER_EON, PROVIDER_HIDRO, PROVIDER_EBLOC, PROVIDER_CASOMES, PROVIDER_ORANGE,
+                PROVIDER_VODAFONE,
             ],
         )
 
@@ -108,6 +112,10 @@ class RomaniaUtilitiesConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_ebloc(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._provider = PROVIDER_EBLOC
         return await self._credentials_step(PROVIDER_EBLOC, user_input)
+
+    async def async_step_casomes(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        self._provider = PROVIDER_CASOMES
+        return await self._credentials_step(PROVIDER_CASOMES, user_input)
 
     async def async_step_orange(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._provider = PROVIDER_ORANGE
@@ -215,6 +223,15 @@ class RomaniaUtilitiesConfigFlow(ConfigFlow, domain=DOMAIN):
                 await ebloc.login()
                 self._available = ebloc_contract_options(await ebloc.get_apartments())
                 return await self._after_contracts_known()
+            if self._provider == PROVIDER_CASOMES:
+                casomes = CasomesClient(
+                    async_create_clientsession(self.hass, cookie_jar=CookieJar()),
+                    self._username,
+                    self._password,
+                )
+                await casomes.login()
+                self._available = casomes_contract_options(await casomes.get_locations())
+                return await self._after_contracts_known()
             if self._provider == PROVIDER_ORANGE:
                 orange = OrangeClient(session, self._username, self._password)
                 await orange.login()
@@ -224,9 +241,9 @@ class RomaniaUtilitiesConfigFlow(ConfigFlow, domain=DOMAIN):
             await client.login()
             self._available = hidro_contract_options(await client.get_user_setting())
             return await self._after_contracts_known()
-        except (EonAuthError, HidroAuthError, EblocAuthError, OrangeAuthError):
+        except (EonAuthError, HidroAuthError, EblocAuthError, OrangeAuthError, CasomesAuthError):
             errors["base"] = "invalid_auth"
-        except (EonError, HidroError, EblocError, OrangeError) as err:
+        except (EonError, HidroError, EblocError, OrangeError, CasomesError) as err:
             _LOGGER.warning("Login to %s failed: %s", self._provider, err)
             errors["base"] = "cannot_connect"
         return None
@@ -404,11 +421,15 @@ class ContractsOptionsFlow(OptionsFlow):
                 self._available = ebloc_contract_options(await coordinator.client.get_apartments())
             elif entry.data[CONF_PROVIDER] == PROVIDER_ORANGE:
                 self._available = orange_contract_options(await coordinator.client.get_subscribers())
+            elif entry.data[CONF_PROVIDER] == PROVIDER_CASOMES:
+                self._available = casomes_contract_options(await coordinator.client.get_locations())
             elif entry.data[CONF_PROVIDER] == PROVIDER_VODAFONE:
                 self._available = vodafone_contract_options(await coordinator.client.get_roles())
             else:
                 self._available = hidro_contract_options(await coordinator.client.get_user_setting())
-        except (EonError, HidroError, EblocError, OrangeError, VodafoneError) as err:
+        except (
+            EonError, HidroError, EblocError, OrangeError, VodafoneError, CasomesError
+        ) as err:
             _LOGGER.warning("Could not list contracts: %s", err)
             return self.async_abort(reason="cannot_connect")
         for contract in entry.data.get(CONF_CONTRACTS, []):

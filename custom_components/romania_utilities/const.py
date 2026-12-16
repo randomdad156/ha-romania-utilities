@@ -19,6 +19,7 @@ PROVIDER_HIDRO: Final = "hidroelectrica"
 PROVIDER_EBLOC: Final = "ebloc"
 PROVIDER_ORANGE: Final = "orange"
 PROVIDER_VODAFONE: Final = "vodafone"
+PROVIDER_CASOMES: Final = "casomes"
 
 # Providers that only bill (no meters, consumption or reading window).
 BILLING_ONLY_PROVIDERS: Final = (PROVIDER_ORANGE, PROVIDER_VODAFONE)
@@ -29,6 +30,7 @@ PROVIDER_NAMES: Final = {
     PROVIDER_EBLOC: "e-bloc",
     PROVIDER_ORANGE: "Orange România",
     PROVIDER_VODAFONE: "Vodafone România",
+    PROVIDER_CASOMES: "CAS Someș",
 }
 
 PROVIDER_URLS: Final = {
@@ -37,6 +39,7 @@ PROVIDER_URLS: Final = {
     PROVIDER_EBLOC: "https://www.e-bloc.ro/",
     PROVIDER_ORANGE: "https://www.orange.ro/myaccount/",
     PROVIDER_VODAFONE: "https://www.vodafone.ro/ecare/dashboard",
+    PROVIDER_CASOMES: "https://mycas.casomes.ro/cont/facturi",
 }
 
 UPDATE_INTERVAL: Final = timedelta(hours=6)
